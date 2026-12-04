@@ -82,6 +82,9 @@ const REMOTE_FETCH_TIMEOUT_MS = 5000;
 
 // Active pricing table — starts as bundled, can be overridden.
 let pricingTable: Record<string, ModelPricing> = { ...BUNDLED_PRICING };
+// Bundled prices plus the latest loaded URL/file overrides. Resetting restores
+// this baseline without discarding external configuration.
+let externalPricingTable: Record<string, ModelPricing> = { ...BUNDLED_PRICING };
 let initialized = false;
 
 /** Load pricing from `~/.identark/pricing.json` if it exists. */
@@ -131,6 +134,7 @@ function initializeSync(): void {
   const local = loadLocalOverrides();
   if (local) {
     pricingTable = { ...BUNDLED_PRICING, ...local };
+    externalPricingTable = { ...pricingTable };
   }
   initialized = true;
 }
@@ -151,11 +155,13 @@ export async function initPricing(): Promise<void> {
     const remote = await fetchRemotePricing(url);
     if (remote) {
       pricingTable = { ...BUNDLED_PRICING, ...remote };
+      externalPricingTable = { ...pricingTable };
     }
   } else {
     const local = loadLocalOverrides();
     if (local) {
       pricingTable = { ...BUNDLED_PRICING, ...local };
+    externalPricingTable = { ...pricingTable };
     }
   }
   initialized = true;
@@ -174,17 +180,27 @@ export function getPricing(model: string): ModelPricing | undefined {
 }
 
 /**
- * Programmatically override the pricing table.
+ * Programmatically override prices on the active table.
  *
- * Entries are merged over the bundled defaults, so unlisted models stay
- * resolvable. This also completes initialization, so any `IDENTARK_PRICING_URL`
- * or `~/.identark/pricing.json` override is skipped from here on.
+ * Successive calls accumulate, and a later value for the same model wins.
+ * Existing URL/file overrides and unlisted bundled models remain resolvable.
+ * The local override file is loaded first when no remote URL is configured.
  *
- * @param table - Model identifier to pricing, merged over the bundled defaults
+ * @param table - Model identifiers and prices to merge into the active table
  */
 export function setPricingTable(table: Record<string, ModelPricing>): void {
-  pricingTable = { ...BUNDLED_PRICING, ...table };
+  initializeSync();
+  pricingTable = { ...pricingTable, ...table };
   initialized = true;
+}
+
+/**
+ * Remove all programmatic overrides, restoring bundled prices together with
+ * the URL/file overrides that have been loaded.
+ */
+export function resetPricingTable(): void {
+  initializeSync();
+  pricingTable = { ...externalPricingTable };
 }
 
 /** Return the list of models with known pricing. */
