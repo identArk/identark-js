@@ -26,6 +26,7 @@ import {
   ConfigurationError,
   ContentPolicyError,
   CostCapExceededError,
+  NetworkError,
   PathNotAllowedError,
   ProviderError,
   RateLimitError,
@@ -563,6 +564,12 @@ export class DirectGateway implements AgentGateway {
       throw new ContentPolicyError(exc.message);
     }
 
+    // Connection failures and timeouts: class name (APIConnectionError and
+    // its subclass APIConnectionTimeoutError in both provider SDKs).
+    if (excChain.includes("APIConnectionError") || excChain.includes("APIConnectionTimeoutError")) {
+      throw new NetworkError(exc.message);
+    }
+
     // Authentication errors.
     if (excChain.includes("AuthenticationError") || statusCode === 401) {
       throw new ProviderError(`Authentication failed: ${exc}`);
@@ -602,6 +609,12 @@ export class DirectGateway implements AgentGateway {
       excStr.includes("content policy")
     ) {
       throw new ContentPolicyError(exc.message);
+    }
+
+    // Connection failures and timeouts: class name (APIConnectionError and
+    // its subclass APIConnectionTimeoutError in both provider SDKs).
+    if (excChain.includes("APIConnectionError") || excChain.includes("APIConnectionTimeoutError")) {
+      throw new NetworkError(exc.message);
     }
 
     // Authentication.
