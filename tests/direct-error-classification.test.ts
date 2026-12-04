@@ -9,7 +9,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { DirectGateway } from "../src/gateways/direct.js";
 import { Role } from "../src/types.js";
 import type { Message } from "../src/types.js";
-import { ContentPolicyError, ProviderError, RateLimitError } from "../src/errors.js";
+import { ContentPolicyError, NetworkError, ProviderError, RateLimitError } from "../src/errors.js";
 
 // ── Provider SDK error doubles ────────────────────────────────────────────────
 // The real SDKs are optional peer dependencies, so the classifier recognises
@@ -54,6 +54,22 @@ class ContentFilterFinishReasonError extends APIError {
     Object.setPrototypeOf(this, ContentFilterFinishReasonError.prototype);
   }
 }
+
+class SdkConnectionError extends APIError {
+  constructor(message: string) {
+    super(message);
+    Object.setPrototypeOf(this, SdkConnectionError.prototype);
+  }
+}
+Object.defineProperty(SdkConnectionError, "name", { value: "APIConnectionError" });
+
+class SdkConnectionTimeoutError extends SdkConnectionError {
+  constructor(message: string) {
+    super(message);
+    Object.setPrototypeOf(this, SdkConnectionTimeoutError.prototype);
+  }
+}
+Object.defineProperty(SdkConnectionTimeoutError, "name", { value: "APIConnectionTimeoutError" });
 
 const USER_MSG: Message[] = [{ role: Role.USER, content: "Hi" }];
 
@@ -253,6 +269,35 @@ describe("DirectGateway OpenAI error classification", () => {
     });
   });
 
+  describe("network", () => {
+    it("maps an SDK APIConnectionError to NetworkError", async () => {
+      create.mockRejectedValueOnce(new SdkConnectionError("Connection reset by peer"));
+
+      const thrown = await captureThrown(openAiGateway(create));
+
+      expect(thrown).toBeInstanceOf(NetworkError);
+      expect((thrown as NetworkError).message).toBe("Connection reset by peer");
+    });
+
+    it("maps an SDK APIConnectionTimeoutError to NetworkError", async () => {
+      create.mockRejectedValueOnce(new SdkConnectionTimeoutError("Connection timed out"));
+
+      const thrown = await captureThrown(openAiGateway(create));
+
+      expect(thrown).toBeInstanceOf(NetworkError);
+      expect((thrown as NetworkError).message).toBe("Connection timed out");
+    });
+
+    it("does not map an authentication failure to NetworkError", async () => {
+      create.mockRejectedValueOnce(new SdkAuthenticationError("Incorrect API key provided"));
+
+      const thrown = await captureThrown(openAiGateway(create));
+
+      expect(thrown).not.toBeInstanceOf(NetworkError);
+      expect(thrown).toBeInstanceOf(ProviderError);
+    });
+  });
+
   describe("fallback", () => {
     it("wraps an unclassified error as a capitalised provider error", async () => {
       create.mockRejectedValueOnce(new Error("kaboom"));
@@ -373,6 +418,24 @@ describe("DirectGateway Anthropic error classification", () => {
     expect((thrown as ProviderError).message).toContain("Anthropic authentication failed:");
   });
 
+  it("maps an SDK APIConnectionError to NetworkError", async () => {
+    create.mockRejectedValueOnce(new SdkConnectionError("Connection reset by peer"));
+
+    const thrown = await captureThrown(anthropicGateway(create));
+
+    expect(thrown).toBeInstanceOf(NetworkError);
+    expect((thrown as NetworkError).message).toBe("Connection reset by peer");
+  });
+
+  it("maps an SDK APIConnectionTimeoutError to NetworkError", async () => {
+    create.mockRejectedValueOnce(new SdkConnectionTimeoutError("Connection timed out"));
+
+    const thrown = await captureThrown(anthropicGateway(create));
+
+    expect(thrown).toBeInstanceOf(NetworkError);
+    expect((thrown as NetworkError).message).toBe("Connection timed out");
+  });
+
   it("wraps an unclassified error as an Anthropic provider error", async () => {
     create.mockRejectedValueOnce(new Error("kaboom"));
 
@@ -414,6 +477,17 @@ describe("DirectGateway streaming error classification", () => {
     const thrown = await captureStreamThrown(openAiGateway(create));
 
     expect((thrown as ProviderError).message).toContain("Authentication failed:");
+  });
+
+  it("classifies an OpenAI stream connection failure as NetworkError", async () => {
+    const create = vi.fn().mockRejectedValueOnce(
+      new SdkConnectionError("Connection reset by peer"),
+    );
+
+    const thrown = await captureStreamThrown(openAiGateway(create));
+
+    expect(thrown).toBeInstanceOf(NetworkError);
+    expect((thrown as NetworkError).message).toBe("Connection reset by peer");
   });
 
   it("classifies an Anthropic stream content-policy block by error type", async () => {
