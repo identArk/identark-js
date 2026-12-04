@@ -601,4 +601,93 @@ describe("ControlPlaneGateway", () => {
       expect(gateway.history).toEqual([]);
     });
   });
+
+  describe("session adoption", () => {
+    const llmBody = (sessionId?: string) => ({
+      message: { role: "assistant", content: "Hello" },
+      cost_usd: 0.001,
+      model: "gpt-4o",
+      finish_reason: "stop",
+      usage: { input_tokens: 10, output_tokens: 10, total_tokens: 20 },
+      ...(sessionId ? { session_id: sessionId } : {}),
+    });
+    const ok = (body: unknown) => ({ ok: true, json: async () => body });
+    const sentBody = (call: number) => JSON.parse((global.fetch as any).mock.calls[call][1].body);
+    const sentUrl = (call: number) => String((global.fetch as any).mock.calls[call][0]);
+    const gateway = (sessionId?: string) =>
+      new ControlPlaneGateway("test-key", "http://localhost:3000", sessionId);
+
+    it("reuses the session the control plane assigns", async () => {
+      (global.fetch as any)
+        .mockResolvedValueOnce(ok(llmBody("sess-abc")))
+        .mockResolvedValueOnce(ok(llmBody("sess-abc")))
+        .mockResolvedValueOnce(ok({ session_id: "sess-abc", cost_usd: 0.0024 }));
+      const gw = gateway();
+      expect(gw.sessionId).toBeUndefined();
+
+      await gw.invokeLlm([{ role: Role.USER, content: "one" }]);
+      await gw.invokeLlm([{ role: Role.USER, content: "two" }]);
+      const cost = await gw.getSessionCost();
+
+      expect(sentBody(0).session_id).toBeUndefined();
+      expect(sentBody(1).session_id).toBe("sess-abc");
+      expect(gw.sessionId).toBe("sess-abc");
+      expect(sentUrl(2)).toContain("session_id=sess-abc");
+      expect(cost).toBe(0.0024);
+    });
+
+    it("never replaces a configured session", async () => {
+      (global.fetch as any)
+        .mockResolvedValueOnce(ok(llmBody("sess-other")))
+        .mockResolvedValueOnce(ok(llmBody("sess-other")));
+      const gw = gateway("sess-mine");
+
+      await gw.invokeLlm([{ role: Role.USER, content: "one" }]);
+      await gw.invokeLlm([{ role: Role.USER, content: "two" }]);
+
+      expect([sentBody(0).session_id, sentBody(1).session_id]).toEqual(["sess-mine", "sess-mine"]);
+      expect(gw.sessionId).toBe("sess-mine");
+    });
+
+    it("adopts the session header from a stream", async () => {
+      (global.fetch as any)
+        .mockResolvedValueOnce({
+          ok: true,
+          headers: new Headers({ "X-Session-ID": "sess-stream" }),
+          body: new Response('data: {"delta": "Hi", "finish_reason": "stop"}\n\n').body,
+        })
+        .mockResolvedValueOnce(ok(llmBody()));
+      const gw = gateway();
+
+      for await (const _ of gw.invokeLlmStream([{ role: Role.USER, content: "one" }])) {
+        // drain
+      }
+      await gw.invokeLlm([{ role: Role.USER, content: "two" }]);
+
+      expect(sentBody(0).session_id).toBeUndefined();
+      expect(sentBody(1).session_id).toBe("sess-stream");
+    });
+
+    it("adopts the session from persistMessages", async () => {
+      (global.fetch as any)
+        .mockResolvedValueOnce(ok({ persisted: 1, session_id: "sess-p" }))
+        .mockResolvedValueOnce(ok({ persisted: 1, session_id: "sess-p" }));
+      const gw = gateway();
+
+      await gw.persistMessages([{ role: Role.USER, content: "one" }]);
+      await gw.persistMessages([{ role: Role.USER, content: "two" }]);
+
+      expect(sentBody(0).session_id).toBeUndefined();
+      expect(sentBody(1).session_id).toBe("sess-p");
+    });
+
+    it("leaves the session unset when the response has none", async () => {
+      (global.fetch as any).mockResolvedValueOnce(ok(llmBody()));
+      const gw = gateway();
+
+      await gw.invokeLlm([{ role: Role.USER, content: "one" }]);
+
+      expect(gw.sessionId).toBeUndefined();
+    });
+  });
 });
