@@ -58,7 +58,7 @@ export type CapabilityProvider = "stripe" | "paystack" | "github" | "aws";
 export class ControlPlaneGateway implements AgentGateway {
   private apiKey: string;
   private url: string;
-  private sessionId?: string;
+  private _sessionId?: string;
   private timeout: number;
   private maxRetries: number;
   private historyMode: HistoryMode;
@@ -72,6 +72,10 @@ export class ControlPlaneGateway implements AgentGateway {
    *                 IDENTARK_SESSION_TOKEN env vars.
    * @param url - Control plane base URL. Auto-detected from IDENTARK_CONTROL_PLANE_URL.
    * @param sessionId - Session identifier. Auto-detected from IDENTARK_SESSION_ID.
+   *                    If neither is set, the gateway keeps the session the control
+   *                    plane assigns on the first call and reuses it for every later
+   *                    call, so costs add up in one session. Set it yourself if several
+   *                    calls may start before the first one returns.
    * @param timeout - Per-request timeout in seconds. Default: 30.
    * @param maxRetries - Retry attempts on transient failures. Default: 3.
    * @param history - `"server"` (default) or `"client"` for zero retention.
@@ -96,7 +100,7 @@ export class ControlPlaneGateway implements AgentGateway {
     const sessionIdValue =
       sessionId || (process.env.IDENTARK_SESSION_ID as string | undefined);
     if (sessionIdValue) {
-      this.sessionId = sessionIdValue;
+      this._sessionId = sessionIdValue;
     }
     this.timeout = timeout;
     this.maxRetries = maxRetries;
@@ -132,6 +136,7 @@ export class ControlPlaneGateway implements AgentGateway {
     const payload = this._llmPayload(newDicts, tools, toolChoice);
 
     const data = await this._post("/llm/invoke", payload);
+    this._adoptSession(data.session_id);
     const response = this._parseLlmResponse(data);
     if (this.historyMode === "client") {
       const assistant: Record<string, unknown> = {
@@ -163,11 +168,12 @@ export class ControlPlaneGateway implements AgentGateway {
     const payload: Record<string, unknown> = {
       messages: messages.map((m) => messageToOpenAiDict(m)),
     };
-    if (this.sessionId) {
-      payload.session_id = this.sessionId;
+    if (this._sessionId) {
+      payload.session_id = this._sessionId;
     }
 
-    await this._post("/messages/persist", payload);
+    const data = await this._post("/messages/persist", payload);
+    this._adoptSession(data?.session_id);
   }
 
   /**
@@ -182,8 +188,8 @@ export class ControlPlaneGateway implements AgentGateway {
       file_path: filePath,
       method,
     };
-    if (this.sessionId) {
-      payload.session_id = this.sessionId;
+    if (this._sessionId) {
+      payload.session_id = this._sessionId;
     }
 
     const data = await this._post("/files/presigned-urls", payload);
@@ -229,6 +235,7 @@ export class ControlPlaneGateway implements AgentGateway {
       const text = await response.text();
       this._raise4xx(response.status, text);
     }
+    this._adoptSession(response.headers?.get?.("X-Session-ID"));
 
     const reader = response.body?.getReader();
     if (!reader) {
@@ -284,6 +291,18 @@ export class ControlPlaneGateway implements AgentGateway {
     }
   }
 
+  /** The session this gateway uses, or `undefined` before the first call assigns one. */
+  get sessionId(): string | undefined {
+    return this._sessionId;
+  }
+
+  /** Keep the session the control plane assigned, unless one is already set. */
+  private _adoptSession(value: unknown): void {
+    if (!this._sessionId && typeof value === "string" && value) {
+      this._sessionId = value;
+    }
+  }
+
   /** `"server"` or `"client"` (zero retention). */
   getHistoryMode(): HistoryMode {
     return this.historyMode;
@@ -308,8 +327,8 @@ export class ControlPlaneGateway implements AgentGateway {
       this.historyMode === "client"
         ? { new_messages: [...this.clientHistory, ...newDicts], store_history: false }
         : { new_messages: newDicts };
-    if (this.sessionId) {
-      payload.session_id = this.sessionId;
+    if (this._sessionId) {
+      payload.session_id = this._sessionId;
     }
     if (tools) {
       payload.tools = tools;
@@ -323,8 +342,8 @@ export class ControlPlaneGateway implements AgentGateway {
    */
   async getSessionCost(): Promise<number> {
     const params = new URLSearchParams();
-    if (this.sessionId) {
-      params.append("session_id", this.sessionId as string);
+    if (this._sessionId) {
+      params.append("session_id", this._sessionId as string);
     }
 
     const data = await this._get("/sessions/cost", params);
