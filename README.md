@@ -390,6 +390,20 @@ const response = await gateway.invokeLlm([msg]);
 console.log(`This call cost: $${response.cost_usd.toFixed(6)}`);
 ```
 
+Use `setPricingTable()` to add or replace model prices. Calls accumulate, so
+later calls preserve earlier overrides; a later price for the same model wins.
+`resetPricingTable()` removes programmatic overrides and restores bundled
+prices plus loaded URL/file overrides.
+
+```typescript
+import { setPricingTable, resetPricingTable } from "identark";
+
+setPricingTable({ "my-model": { input: 1, output: 2 } });
+setPricingTable({ "my-model": { input: 1.5, output: 2.5 } });
+
+resetPricingTable();
+```
+
 ## Environment Variables
 
 For `ControlPlaneGateway`:
