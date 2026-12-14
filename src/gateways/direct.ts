@@ -35,6 +35,46 @@ import {
 import { estimateCost } from "../pricing.js";
 import { validateToolDefinitions } from "../validation.js";
 
+/**
+ * Translate the SDK's OpenAI-style `toolChoice` into Anthropic's format.
+ *
+ * `"auto"` returns `undefined`: it is Anthropic's default whenever tools are
+ * passed, so calls that never set `toolChoice` send exactly what they did
+ * before. An object already in Anthropic's format is passed through unchanged.
+ *
+ * Forced choices are sent as asked. Models that reject forced tool use answer
+ * with a 400, which `_classifyAnthropicError` throws as `ProviderError`.
+ */
+function toAnthropicToolChoice(
+  toolChoice: string | Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  if (toolChoice === "auto") return undefined;
+  if (toolChoice === "required") return { type: "any" };
+  if (toolChoice === "none") return { type: "none" };
+  if (typeof toolChoice === "object" && toolChoice !== null && !Array.isArray(toolChoice)) {
+    const choiceType = toolChoice.type;
+    if (choiceType === "function") {
+      const fn = toolChoice.function;
+      const name =
+        typeof fn === "object" && fn !== null ? (fn as Record<string, unknown>).name : undefined;
+      if (typeof name === "string" && name) {
+        return { type: "tool", name };
+      }
+    } else if (
+      choiceType === "auto" ||
+      choiceType === "any" ||
+      choiceType === "tool" ||
+      choiceType === "none"
+    ) {
+      return { ...toolChoice };
+    }
+  }
+  throw new ConfigurationError(
+    `toolChoice ${JSON.stringify(toolChoice)} is not supported for Anthropic. Use "auto", ` +
+      `"required", "none" or { type: "function", function: { name: ... } }.`,
+  );
+}
+
 /** Error codes a provider may use to signal a content-policy block. */
 const CONTENT_POLICY_CODES = ["content_filter", "content_policy_violation", "output_blocked"];
 
@@ -429,7 +469,7 @@ export class DirectGateway implements AgentGateway {
   private async _callAnthropic(
     messages: Record<string, unknown>[],
     tools: Record<string, unknown>[] | undefined,
-    _toolChoice: string | Record<string, unknown>,
+    toolChoice: string | Record<string, unknown>,
   ): Promise<LLMResponse> {
     let system: string | undefined;
     const filtered: Record<string, unknown>[] = [];
@@ -459,6 +499,10 @@ export class DirectGateway implements AgentGateway {
         description: t.function.description || "",
         input_schema: t.function.parameters || {},
       }));
+      const anthropicChoice = toAnthropicToolChoice(toolChoice);
+      if (anthropicChoice !== undefined) {
+        kwargs.tool_choice = anthropicChoice;
+      }
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -703,7 +747,7 @@ export class DirectGateway implements AgentGateway {
   private async *_streamAnthropic(
     messages: Record<string, unknown>[],
     tools: Record<string, unknown>[] | undefined,
-    _toolChoice: string | Record<string, unknown>,
+    toolChoice: string | Record<string, unknown>,
   ): AsyncGenerator<StreamChunk> {
     let system: string | undefined;
     const filtered = messages.filter((m) => m.role !== "system");
@@ -730,6 +774,10 @@ export class DirectGateway implements AgentGateway {
         description: t.function.description || "",
         input_schema: t.function.parameters || {},
       }));
+      const anthropicChoice = toAnthropicToolChoice(toolChoice);
+      if (anthropicChoice !== undefined) {
+        kwargs.tool_choice = anthropicChoice;
+      }
     }
 
     try {
