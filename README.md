@@ -462,3 +462,10 @@ See LICENSE file for details.
 Contributions are welcome. Start with an issue labelled [`good first issue`](https://github.com/identArk/identark-js/labels/good%20first%20issue) or [`help wanted`](https://github.com/identArk/identark-js/labels/help%20wanted) and comment to claim it.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, design constraints, and DCO sign-off (`git commit -s`).
+
+## Maintainers
+
+| Name | GitHub |
+|---|---|
+| Gold Okpa | [@Goldokpa](https://github.com/Goldokpa) |
+| Kemi | [@Kem-Ada](https://github.com/Kem-Ada) |
