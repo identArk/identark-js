@@ -1,12 +1,12 @@
 {
   "name": "identark",
   "version": "1.2.0",
-  "description": "The AgentGateway Protocol — secure, scalable agent execution infrastructure",
+  "description": "IdentArk TypeScript SDK: give AI agents access without giving them your API keys. AgentGateway Protocol with zero-secret agents, cost tracking and audit.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/identArk/identark-js.git"
   },
-  "homepage": "https://github.com/identArk/identark-js#readme",
+  "homepage": "https://docs.identark.io/sdks/typescript/",
   "bugs": {
     "url": "https://github.com/identArk/identark-js/issues"
   },
@@ -50,11 +50,21 @@
   },
   "keywords": [
     "identark",
+    "ai-agents",
     "agent",
-    "gateway",
+    "agent-security",
     "llm",
-    "ai",
-    "sdk"
+    "gateway",
+    "api-keys",
+    "secrets",
+    "credential-isolation",
+    "mcp",
+    "human-in-the-loop",
+    "openai",
+    "anthropic",
+    "langchain",
+    "sdk",
+    "ai"
   ],
   "author": "Gold Okpa",
   "license": "MIT",
