@@ -111,6 +111,7 @@ export {
   estimateCost,
   getPricing,
   setPricingTable,
+  resetPricingTable,
   listKnownModels,
   initPricing,
   type ModelPricing,
