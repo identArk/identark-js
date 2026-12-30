@@ -150,13 +150,50 @@ describe("Pricing", () => {
       expect(estimateCost("custom-model", 1_000_000, 1_000_000)).toBeCloseTo(3.0, 10);
     });
 
-    it("should suppress the local override file", async () => {
+    it("should accumulate across calls, with later values winning", async () => {
+      const { getPricing, setPricingTable } = await loadPricing();
+
+      setPricingTable({
+        "first-model": { input: 1.0, output: 2.0 },
+        "shared-model": { input: 3.0, output: 4.0 },
+      });
+      setPricingTable({
+        "second-model": { input: 5.0, output: 6.0 },
+        "shared-model": { input: 7.0, output: 8.0 },
+      });
+
+      expect(getPricing("first-model")).toEqual({ input: 1.0, output: 2.0 });
+      expect(getPricing("second-model")).toEqual({ input: 5.0, output: 6.0 });
+      expect(getPricing("shared-model")).toEqual({ input: 7.0, output: 8.0 });
+    });
+
+    it("should preserve the local override file", async () => {
       writeLocalOverrides(JSON.stringify({ "gpt-4o": { input: 1.0, output: 1.0 } }));
       const { getPricing, setPricingTable } = await loadPricing();
 
       setPricingTable({ "custom-model": { input: 1.0, output: 2.0 } });
 
-      expect(getPricing("gpt-4o")?.input).toBe(2.5);
+      expect(getPricing("gpt-4o")?.input).toBe(1.0);
+      expect(getPricing("custom-model")?.input).toBe(1.0);
+    });
+
+    it("should reset programmatic overrides and keep local file overrides", async () => {
+      writeLocalOverrides(
+        JSON.stringify({
+          "gpt-4o": { input: 1.0, output: 1.0 },
+          "house-model": { input: 0.5, output: 0.5 },
+        }),
+      );
+      const { getPricing, setPricingTable, resetPricingTable } = await loadPricing();
+
+      setPricingTable({ "custom-model": { input: 9.0, output: 9.0 } });
+      setPricingTable({ "gpt-4o": { input: 8.0, output: 8.0 } });
+      resetPricingTable();
+
+      expect(getPricing("custom-model")).toBeUndefined();
+      expect(getPricing("gpt-4o")).toEqual({ input: 1.0, output: 1.0 });
+      expect(getPricing("house-model")).toEqual({ input: 0.5, output: 0.5 });
+      expect(getPricing("claude-3-opus-20240229")?.input).toBe(15.0);
     });
   });
 
