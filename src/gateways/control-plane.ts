@@ -223,6 +223,8 @@ export class ControlPlaneGateway implements AgentGateway {
       method: "POST",
       headers,
       body: JSON.stringify(payload),
+      redirect: "error",
+      signal: AbortSignal.timeout(this.timeout * 1000),
     });
 
     if (!response.ok) {
@@ -263,18 +265,22 @@ export class ControlPlaneGateway implements AgentGateway {
             continue;
           }
           if (typeof event !== "object" || event === null) continue;
-          if ("error" in event && Object.keys(event).length === 1) {
+          if ("error" in event && event.error) {
             throw new ControlPlaneError(String(event.error));
           }
           // The control plane streams `delta`; `content` is accepted for older servers.
+          const usage =
+            event.usage && typeof event.usage === "object"
+              ? (event.usage as Record<string, unknown>)
+              : {};
           const content = String(event.content ?? event.delta ?? "");
           streamed.push(content);
           yield {
             content,
             finish_reason: (event.finish_reason as string | undefined) || null,
             model: (event.model as string | undefined) || "unknown",
-            input_tokens: (event.input_tokens as number) || 0,
-            output_tokens: (event.output_tokens as number) || 0,
+            input_tokens: Number(usage.input_tokens ?? event.input_tokens ?? 0) || 0,
+            output_tokens: Number(usage.output_tokens ?? event.output_tokens ?? 0) || 0,
           };
         }
       }
@@ -451,6 +457,7 @@ export class ControlPlaneGateway implements AgentGateway {
         const response = await fetch(url, {
           method,
           headers,
+          redirect: "error",
           ...options,
           signal: AbortSignal.timeout(this.timeout * 1000),
         });
@@ -459,7 +466,7 @@ export class ControlPlaneGateway implements AgentGateway {
           return (await response.json()) as Record<string, unknown>;
         }
 
-        if (response.status >= 400 && response.status < 500) {
+        if (response.status >= 300 && response.status < 500) {
           const text = await response.text();
           this._raise4xx(response.status, text);
         }
@@ -528,7 +535,10 @@ export class ControlPlaneGateway implements AgentGateway {
     }
 
     const errorCode = (body.error_code as string) || "unknown";
-    const message = (body.message as string) || text;
+    const message =
+      (body.message as string) ||
+      (typeof body.detail === "string" ? body.detail : "") ||
+      text;
 
     if (status === 401 || errorCode === "authentication_failed") {
       throw new AuthenticationError(
